@@ -24,15 +24,78 @@ public sealed class CatalogService(ICatalogStore store,
     {
         var id = Guid.NewGuid().ToString("N")[..8];
         var product = Product.Create(id, sku, name, unit, quantity);
-        _store.Add(product);
-        OnChanged(product, CatalogChangeKind.Added, quantity);
+        AddProduct(product);
         return product;
+    }
+
+    private void AddProduct(Product product)
+    {
+        _store.Add(product);
+        OnChanged(product, CatalogChangeKind.Added, product.Quantity);
+    }
+
+    public async Task<int> ImportAsync(ICatalogImporter importer, string path,
+        CancellationToken ct = default, IProgress<int>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(importer);
+        ct.ThrowIfCancellationRequested();
+        var items = await importer.LoadAsync(path, ct);
+        ct.ThrowIfCancellationRequested();
+
+        int added = 0;
+        int percent = items.Count == 0 ? 100 : 0;
+        progress?.Report(percent);
+        for (int i = 0; i < items.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (TryAddImported(items[i]))
+                added++;
+
+            int completed = (int)((i + 1L) * 100 / items.Count);
+            if (completed != percent)
+            {
+                percent = completed;
+                progress?.Report(percent);
+            }
+        }
+
+        return added;
+    }
+
+    public async Task<int> ImportStreamingAsync(IAsyncEnumerable<Product> items,
+        CancellationToken ct = default, IProgress<int>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        ct.ThrowIfCancellationRequested();
+
+        int added = 0;
+        int processed = 0;
+        await foreach (var item in items.WithCancellation(ct))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (TryAddImported(item))
+                added++;
+
+            processed++;
+            progress?.Report(processed);
+        }
+
+        return added;
+    }
+
+    private bool TryAddImported(Product product)
+    {
+        if (_store.GetById(product.Id) is not null)
+            return false;
+
+        AddProduct(product);
+        return true;
     }
 
     public void Receive(string id, int quantity)
     {
         var product = _store.GetById(id)
-            ?? throw new InvalidOperationException($"Немає запису з id={id}.");
+            ?? throw new DomainException($"Немає запису з id={id}.");
 
         product.RegisterArrival(quantity);
         _store.Update(product);
@@ -42,7 +105,7 @@ public sealed class CatalogService(ICatalogStore store,
     public void Issue(string id, int quantity)
     {
         var product = _store.GetById(id)
-            ?? throw new InvalidOperationException($"Немає запису з id={id}.");
+            ?? throw new DomainException($"Немає запису з id={id}.");
 
         product.Issue(quantity);
         _store.Update(product);

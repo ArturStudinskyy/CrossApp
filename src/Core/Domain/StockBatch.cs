@@ -39,7 +39,7 @@ public sealed class StockBatch
             throw new ArgumentOutOfRangeException(nameof(amount), amount,
                 "Кількість видачі має бути більшою за нуль");
         if (amount > _quantity)
-            throw new InvalidOperationException(
+            throw new DomainException(
                 $"Недостатній залишок партії {Id}: є {_quantity}, запитано {amount}");
         _quantity -= amount;
     }

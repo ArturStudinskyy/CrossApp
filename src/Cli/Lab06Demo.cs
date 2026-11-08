@@ -1,4 +1,5 @@
 using Cli.Notifications;
+using Core;
 using Core.Abstractions;
 using Core.Events;
 using Core.Import;
@@ -110,7 +111,7 @@ internal static class Lab06Demo
             Console.WriteLine($"{title}: {ex.Message}");
             return;
         }
-        catch (InvalidOperationException ex)
+        catch (DomainException ex)
         {
             Console.WriteLine($"{title}: {ex.Message}");
             return;

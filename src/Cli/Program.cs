@@ -9,6 +9,10 @@ using Core.Services;
 
 Console.OutputEncoding = Encoding.UTF8;
 
+if (args.Contains("--lab08", StringComparer.OrdinalIgnoreCase) ||
+    (args.Length == 1 && args[0].Equals("--file", StringComparison.OrdinalIgnoreCase)))
+    return await Lab08Demo.RunAsync(args);
+
 bool lab07 = args.Any(a => a.Equals("--lab07", StringComparison.OrdinalIgnoreCase)) ||
     args.Any(a => a.StartsWith("report-", StringComparison.OrdinalIgnoreCase));
 if (lab07)

@@ -36,7 +36,7 @@ public sealed class Movement
             _ => false
         };
         if (!allowed)
-            throw new InvalidOperationException(
+            throw new DomainException(
                 $"Недопустимий перехід стану: {Status} -> {newStatus}");
         Status = newStatus;
     }

@@ -49,7 +49,7 @@ public sealed class Product
             throw new ArgumentOutOfRangeException(nameof(amount), amount,
                 "Кількість приходу має бути більшою за нуль");
         if (amount > int.MaxValue - _quantity)
-            throw new InvalidOperationException(
+            throw new DomainException(
                 $"Прихід {amount} переповнить залишок товару {Sku} = {_quantity}");
         _quantity += amount;
     }
@@ -60,7 +60,7 @@ public sealed class Product
             throw new ArgumentOutOfRangeException(nameof(amount), amount,
                 "Кількість видачі має бути більшою за нуль");
         if (amount > _quantity)
-            throw new InvalidOperationException(
+            throw new DomainException(
                 $"Не можна видати {amount}: залишок товару {Sku} = {_quantity}");
         _quantity -= amount;
     }

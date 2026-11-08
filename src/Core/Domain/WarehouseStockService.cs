@@ -11,14 +11,14 @@ public static class WarehouseStockService
             throw new ArgumentOutOfRangeException(nameof(amount), amount,
                 "Кількість видачі має бути більшою за нуль");
         if (!string.Equals(product.Id, batch.ProductId, StringComparison.Ordinal))
-            throw new InvalidOperationException(
+            throw new DomainException(
                 $"Партія {batch.Id} не належить товару {product.Id}");
         if (amount > product.Quantity)
-            throw new InvalidOperationException(
+            throw new DomainException(
                 $"Недостатній загальний залишок товару {product.Sku}: " +
                 $"є {product.Quantity}, запитано {amount}");
         if (amount > batch.Quantity)
-            throw new InvalidOperationException(
+            throw new DomainException(
                 $"Недостатній залишок партії {batch.Id}: " +
                 $"є {batch.Quantity}, запитано {amount}");
 

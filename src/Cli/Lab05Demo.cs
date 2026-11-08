@@ -1,3 +1,4 @@
+using Core;
 using Core.Abstractions;
 using Core.Services;
 using Core.Storage;
@@ -29,7 +30,7 @@ internal static class Lab05Demo
         {
             service.Receive("missing-id", 5);
         }
-        catch (InvalidOperationException ex)
+        catch (DomainException ex)
         {
             Console.WriteLine($"Невідомий id: {ex.Message}");
         }
@@ -38,7 +39,7 @@ internal static class Lab05Demo
         {
             store.Add(created);
         }
-        catch (InvalidOperationException ex)
+        catch (DomainException ex)
         {
             Console.WriteLine($"Дубль id: {ex.Message}");
         }
