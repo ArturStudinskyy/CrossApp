@@ -442,3 +442,110 @@ dotnet test --collect:"XPlat Code Coverage"
 і сховище в пам’яті, а перевірка помилки JSON-запису створює один тимчасовий
 файл і видаляє його в `finally`. Coverlet зберігає `coverage.cobertura.xml`
 в `tests/Core.Tests/TestResults`.
+
+## Лабораторна №9 — шляхи, JSON, конфігурація та User Secrets
+
+Варіант «Склад». Пакети конфігурації підключено до `Cli`. У `Core` описано
+`AppOptions` і оновлено наявний `FileCatalogStore`. Методи `ICatalogStore`
+синхронні. Режим `--lab08` виконує асинхронний імпорт у пам’ять.
+
+### Запуск і демонстрація
+
+```powershell
+dotnet build
+dotnet test
+dotnet run --project src/Cli -- --lab09
+dotnet run --project src/Cli -- import data/sample.json
+dotnet run --project src/Cli -- export
+dotnet run --project src/Cli -- export data/backup.json
+```
+
+`--lab09` показує профіль, шлях і статус ключа. `import <файл.json>` перевіряє
+весь масив і замінює каталог за один запис. Некоректний JSON, порушення
+інваріантів або повторний Id залишають попередній каталог цілим. `export`
+записує каталог у налаштований файл. `export <файл.json>` створює окрему
+копію. Порожній каталог експортується як `[]`. Явно передані шляхи до файлів
+імпорту та експорту відраховуються від поточного каталогу.
+
+JSON містить `id`, `sku`, `name`, `unit`, `quantity` і необов’язкове
+`note`. Кирилицю видно безпосередньо у файлі. Імпорт підтримує залишок `0`
+і старі імена полів у PascalCase. Сховище пише дані до сусіднього файла
+`*.tmp`, а потім замінює цільовий файл через `File.Move`. Демонстрації №5–7
+використовують свій файл `data/catalog.json`.
+
+### Профілі та ключі
+
+За замовчуванням `Development` використовує рівень `Debug` і файл
+`data/items.json`. Профіль `Production` використовує рівень `Information`
+і файл `data/production/items.json`. Обидва шляхи відраховуються від
+`AppContext.BaseDirectory`.
+
+| Ключ | Дія | Змінна середовища |
+| --- | --- | --- |
+| `EnvironmentName` | Назва профілю у виводі | `CROSSAPP_EnvironmentName` |
+| `Storage:DataPath` | Каталог зберігання | `CROSSAPP_Storage__DataPath` |
+| `Storage:FileName` | Ім’я файлу каталогу | `CROSSAPP_Storage__FileName` |
+| `Logging:MinimumLevel` | Мінімальний рівень журналу | `CROSSAPP_Logging__MinimumLevel` |
+| `Warehouse:DefaultUnit` | Одиниця, якщо у вхідному JSON пропущено `unit` | `CROSSAPP_Warehouse__DefaultUnit` |
+| `Integration:ApiKey` | Навчальний ключ. CLI показує лише наявність | `CROSSAPP_Integration__ApiKey` |
+
+Пріоритет зростає в такому порядку: `appsettings.json` → файл вибраного
+профілю → User Secrets → змінні з префіксом `CROSSAPP_` → аргументи
+`--Ключ=значення`. Непорожня `CROSSAPP_DATA_PATH` окремо перекриває
+`Storage:DataPath` з усіх джерел. Змінна `CROSSAPP_ENVIRONMENT` вибирає
+файл профілю.
+
+**PowerShell**
+
+```powershell
+$env:CROSSAPP_ENVIRONMENT = "Production"
+$env:CROSSAPP_Storage__DataPath = "data/demo"
+dotnet run --project src/Cli -- --lab09 --Storage:FileName=stock.json
+Remove-Item Env:CROSSAPP_ENVIRONMENT, Env:CROSSAPP_Storage__DataPath
+
+$env:CROSSAPP_DATA_PATH = Join-Path $env:TEMP "crossapp-lab09"
+dotnet run --project src/Cli -- import data/sample.json
+dotnet run --project src/Cli -- export
+Get-Content -LiteralPath (Join-Path $env:CROSSAPP_DATA_PATH "items.json")
+Remove-Item Env:CROSSAPP_DATA_PATH
+```
+
+**Bash**
+
+```bash
+CROSSAPP_ENVIRONMENT=Production CROSSAPP_Storage__DataPath=data/demo \
+  dotnet run --project src/Cli -- --lab09 --Storage:FileName=stock.json
+CROSSAPP_DATA_PATH=/tmp/crossapp-lab09 dotnet run --project src/Cli -- import data/sample.json
+CROSSAPP_DATA_PATH=/tmp/crossapp-lab09 dotnet run --project src/Cli -- export
+```
+
+Ідентифікатор User Secrets заданий у `src/Cli/Cli.csproj`. Для захисту
+можна додати умовний ключ командою
+`dotnet user-secrets set "Integration:ApiKey" "demo-only" --project src/Cli`.
+У Windows значення зберігається в
+`%APPDATA%/Microsoft/UserSecrets/<UserSecretsId>/secrets.json`, у Linux і
+macOS — у `~/.microsoft/usersecrets/<UserSecretsId>/secrets.json`. Для
+перевірки змінної середовища задайте
+`$env:CROSSAPP_Integration__ApiKey = "demo-env"` у PowerShell або виконайте
+`CROSSAPP_Integration__ApiKey=demo-env dotnet run --project src/Cli -- --lab09`
+у Bash. CLI показує `ApiKey: присутній`.
+
+### Звіт і результати перевірки
+
+`Path.Combine(DataPath, FileName)` підставляє роздільник поточної ОС.
+`Path.GetFullPath` прив’язує відносний шлях до каталогу застосунку.
+Запуск з кореня рішення та із `src/Cli` показав однаковий шлях. Нижче
+результати Debug-збірки зі скороченими шляхами.
+
+```text
+Development, Debug:       <каталог застосунку>/data/items.json
+Production, Information:  <каталог застосунку>/data/production/items.json
+З CROSSAPP_DATA_PATH:     <вказаний тимчасовий каталог>/items.json
+Імпортовано 5 записів.
+Експортовано 5 записів.
+```
+
+Перевірено імпорт раніше експортованого файла, створення відсутнього
+каталогу, читабельну кирилицю, нульовий залишок і збереження даних після
+відхиленого імпорту. Після невдалого запису тимчасовий файл прибирається.
+Окремо перевірено User Secrets і змінну середовища.

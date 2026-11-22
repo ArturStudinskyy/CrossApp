@@ -21,7 +21,7 @@ internal sealed class ConsoleSink : INotificationSink
         }
         catch (IOException)
         {
-            // Закритий потік виводу не скасовує виконану складську операцію.
+            // закритий потік виводу не скасовує виконану складську операцію.
         }
     }
 }

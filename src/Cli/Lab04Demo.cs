@@ -41,7 +41,7 @@ internal static class Lab04Demo
         foreach (string error in validated.Errors)
             Console.WriteLine($"! {error}");
 
-        string csvPath = Path.Combine("data", "correct.csv");
+        string csvPath = Path.Combine(AppContext.BaseDirectory, "data", "correct.csv");
         if (File.Exists(csvPath))
         {
             var csvResult = ProductCsvImporter.Load(csvPath);

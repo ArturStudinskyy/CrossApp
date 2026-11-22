@@ -1,4 +1,6 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Core.Abstractions;
 using Core.Domain;
 using Core.Dto;
@@ -9,79 +11,154 @@ public sealed class FileCatalogStore(string path) : ICatalogStore
 {
     private static readonly JsonSerializerOptions Options = new()
     {
-        WriteIndented = true
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    private readonly Dictionary<string, Product> _cache =
-        new(StringComparer.OrdinalIgnoreCase);
-
     private readonly string _path = Path.GetFullPath(path);
-    private bool _loaded;
+    private readonly object _gate = new();
+    private Dictionary<string, Product>? _cache;
 
-    private void EnsureLoaded()
+    private Dictionary<string, Product> EnsureLoaded()
     {
-        if (_loaded) return;
+        if (_cache is not null)
+            return _cache;
 
-        if (File.Exists(_path))
+        try
         {
-            var dtos = JsonSerializer.Deserialize<List<ProductDto>>(
-                File.ReadAllText(_path)) ?? [];
-
-            foreach (var dto in dtos)
-            {
-                var product = Product.FromDto(dto);
-                _cache[product.Id] = product;
-            }
+            return _cache = ReadCollection(_path);
         }
-
-        _loaded = true;
+        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return _cache = new(StringComparer.OrdinalIgnoreCase);
+        }
     }
 
-    private void Flush()
+    private static Dictionary<string, Product> ReadCollection(string path, string? defaultUnit = null)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        var dtos = _cache.Values.Select(p => p.ToDto()).ToList();
-        File.WriteAllText(_path, JsonSerializer.Serialize(dtos, Options));
+        using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        var dtos = JsonSerializer.Deserialize<List<ProductDto?>>(file, Options)
+            ?? throw new DomainException("JSON має містити масив товарів.");
+        var products = new Dictionary<string, Product>(dtos.Count, StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < dtos.Count; i++)
+        {
+            var dto = dtos[i] ?? throw new DomainException($"Запис {i + 1}: очікується товар.");
+            if (dto.Unit is null && defaultUnit is not null)
+                dto = dto with { Unit = defaultUnit };
+
+            Product product;
+            try
+            {
+                product = Product.FromDto(dto);
+            }
+            catch (ArgumentException ex)
+            {
+                throw new DomainException($"Запис {i + 1}: {ex.Message}", ex);
+            }
+
+            if (!products.TryAdd(product.Id, product))
+                throw new DomainException($"Запис {i + 1}: id={product.Id} уже є в масиві.");
+        }
+        return products;
+    }
+
+    private static void WriteCollection(string path, IEnumerable<Product> products)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        string temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        var file = File.Open(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            using (file)
+                JsonSerializer.Serialize(file, products.Select(product => product.ToDto()), Options);
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+    }
+
+    private void Save(Dictionary<string, Product> products)
+    {
+        WriteCollection(_path, products.Values);
+        _cache = products;
+    }
+
+    public int ImportFrom(string path, string defaultUnit)
+    {
+        lock (_gate)
+        {
+            var products = ReadCollection(path, defaultUnit);
+            Save(products);
+            return products.Count;
+        }
+    }
+
+    public int ExportTo(string? path = null)
+    {
+        lock (_gate)
+        {
+            var products = EnsureLoaded();
+            WriteCollection(path is null ? _path : Path.GetFullPath(path), products.Values);
+            return products.Count;
+        }
     }
 
     public IReadOnlyList<Product> List()
     {
-        EnsureLoaded();
-        return _cache.Values.ToList();
+        lock (_gate)
+            return EnsureLoaded().Values.Select(Copy).ToList();
     }
 
     public Product? GetById(string id)
     {
-        EnsureLoaded();
-        return _cache.GetValueOrDefault(id);
+        lock (_gate)
+        {
+            var product = EnsureLoaded().GetValueOrDefault(id);
+            return product is null ? null : Copy(product);
+        }
     }
 
     public void Add(Product item)
     {
         ArgumentNullException.ThrowIfNull(item);
-        EnsureLoaded();
-
-        if (_cache.ContainsKey(item.Id))
-            throw new DomainException($"Запис з id={item.Id} уже існує.");
-
-        _cache.Add(item.Id, item);
-        Flush();
+        lock (_gate)
+        {
+            var products = new Dictionary<string, Product>(EnsureLoaded(), StringComparer.OrdinalIgnoreCase);
+            if (!products.TryAdd(item.Id, Copy(item)))
+                throw new DomainException($"Запис з id={item.Id} уже існує.");
+            Save(products);
+        }
     }
 
     public void Update(Product item)
     {
         ArgumentNullException.ThrowIfNull(item);
-        EnsureLoaded();
-        _cache[item.Id] = item;
-        Flush();
+        lock (_gate)
+        {
+            var products = new Dictionary<string, Product>(EnsureLoaded(), StringComparer.OrdinalIgnoreCase)
+            {
+                [item.Id] = Copy(item)
+            };
+            Save(products);
+        }
     }
 
     public bool Remove(string id)
     {
-        EnsureLoaded();
-        if (!_cache.Remove(id)) return false;
-
-        Flush();
-        return true;
+        lock (_gate)
+        {
+            var products = new Dictionary<string, Product>(EnsureLoaded(), StringComparer.OrdinalIgnoreCase);
+            if (!products.Remove(id))
+                return false;
+            Save(products);
+            return true;
+        }
     }
+
+    private static Product Copy(Product product) => Product.FromDto(product.ToDto());
 }

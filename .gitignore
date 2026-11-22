@@ -5,6 +5,14 @@
 
 # dotenv files
 .env
+secrets.json
+
+# Runtime catalog and its temporary files. Keep the coursework samples.
+/data/*
+!/data/correct.csv
+!/data/mixed.csv
+!/data/sample.csv
+!/data/sample.json
 
 # User-specific files
 *.rsuser

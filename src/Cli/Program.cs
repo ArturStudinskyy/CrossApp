@@ -9,6 +9,9 @@ using Core.Services;
 
 Console.OutputEncoding = Encoding.UTF8;
 
+if (args.FirstOrDefault()?.ToLowerInvariant() is "--lab09" or "import" or "export")
+    return Lab09Demo.Run(args);
+
 if (args.Contains("--lab08", StringComparer.OrdinalIgnoreCase) ||
     (args.Length == 1 && args[0].Equals("--file", StringComparison.OrdinalIgnoreCase)))
     return await Lab08Demo.RunAsync(args);
@@ -99,7 +102,7 @@ string? pathArgument = args.FirstOrDefault(
 );
 
 string path = pathArgument
-    ?? Path.Combine("data", "sample.csv");
+    ?? Path.Combine(AppContext.BaseDirectory, "data", "sample.csv");
 
 if (!File.Exists(path))
 {
