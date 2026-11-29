@@ -1,0 +1,38 @@
+@host = http://localhost:5080
+
+### Список
+GET {{host}}/api/products
+
+### Створити товар
+# @name createProduct
+POST {{host}}/api/products
+Content-Type: application/json
+
+{"sku":"A-100","name":"Цемент М400","unit":"мішок","quantity":40}
+
+### Прочитати створений товар
+GET {{host}}/api/products/{{createProduct.response.body.$.id}}
+
+### Оновити товар
+PUT {{host}}/api/products/{{createProduct.response.body.$.id}}
+Content-Type: application/json
+
+{"sku":"A-100","name":"Цемент М500","unit":"мішок","quantity":3}
+
+### Пошук і пагінація
+GET {{host}}/api/products?page=1&pageSize=20&search=A-100
+
+### Низький залишок
+GET {{host}}/api/products/low-stock?threshold=5
+
+### Некоректний PUT
+PUT {{host}}/api/products/{{createProduct.response.body.$.id}}
+Content-Type: application/json
+
+{"sku":"A-100","name":"","unit":"мішок","quantity":3}
+
+### Видалити товар
+DELETE {{host}}/api/products/{{createProduct.response.body.$.id}}
+
+### Прочитати видалений товар (404)
+GET {{host}}/api/products/{{createProduct.response.body.$.id}}

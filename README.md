@@ -1,6 +1,6 @@
 # CrossApp — Практикум з крос-платформного програмування
 
-**Поточний етап: лабораторна №8 (основні та всі додаткові завдання).**
+**Поточний етап — лабораторна №10 (основні та всі додаткові завдання).**
 
 **Студент:** Студинський Артур, група ФЕІ-35  
 **Семестровий проєкт:** Наскрізна розробка модульної системи обліку (тижні 1–16).
@@ -21,7 +21,7 @@
 
 ## 2. Архітектура та структура рішення (Solution)
 
-Проєкт організовано за принципом відокремлення консольного інтерфейсу від основної логіки:
+Консольний застосунок і HTTP API використовують спільний доменний шар.
 
 ```text id="1dvvan"
 CrossApp/
@@ -46,6 +46,10 @@ CrossApp/
     │       ├── ProductCsvImporter.cs
     │       ├── ProductJsonImporter.cs
     │       └── MixedCsvImporter.cs
+    ├── Api/
+    │   ├── Api.csproj
+    │   ├── Program.cs
+    │   └── Api.http
     └── Cli/
         ├── Cli.csproj
         └── Program.cs
@@ -549,3 +553,102 @@ Production, Information:  <каталог застосунку>/data/production/
 каталогу, читабельну кирилицю, нульовий залишок і збереження даних після
 відхиленого імпорту. Після невдалого запису тимчасовий файл прибирається.
 Окремо перевірено User Secrets і змінну середовища.
+
+## Лабораторна №10 — Minimal API для складу
+
+### Запуск і перевірка
+
+```powershell
+dotnet build CrossApp.slnx
+dotnet test CrossApp.slnx
+dotnet run --project src/Api --launch-profile Api
+```
+
+Профіль `Api` задає порт `5080` і середовище `Development`.
+У цьому середовищі доступні [Scalar](http://localhost:5080/scalar/v1)
+та [OpenAPI](http://localhost:5080/openapi/v1.json).
+Готові запити для демонстрації CRUD є у [Api.http](src/Api/Api.http).
+
+### Маршрути
+
+| Метод | Шлях | Тіло запиту | Коди відповіді |
+| --- | --- | --- | --- |
+| GET | `/api/products` | — | `200`, `400`, `500` |
+| GET | `/api/products/{id}` | — | `200`, `404`, `500` |
+| POST | `/api/products` | `SaveProductRequest` | `201` з `Location`, `400`, `409`, `415`, `500` |
+| PUT | `/api/products/{id}` | `SaveProductRequest` | `200`, `400`, `404`, `409`, `415`, `500` |
+| DELETE | `/api/products/{id}` | — | `204`, `404`, `500` |
+| GET | `/api/products/low-stock?threshold=5` | — | `200`, `400`, `500` |
+| GET | `/health` | — | `200` |
+
+`GET /api/products` повертає масив товарів. Параметри `page`, `pageSize` або
+`search` вмикають формат `{ "items": [...], "total": N }`. Нумерація сторінок
+починається з 1, розмір сторінки за замовчуванням становить 20 і може бути від 1
+до 100. Пошук охоплює назву й артикул без урахування регістру. У `total` входять
+усі товари, які відповідають пошуку. Маршрут низьких залишків повертає товари
+з кількістю, меншою за `threshold` (типове значення 5).
+
+`SaveProductRequest` містить поля `sku`, `name`, `unit` і `quantity`, які
+клієнт надсилає під час створення або оновлення. Вихідний `ProductDto` додає
+`id` і фіксує JSON-контракт незалежно від змін у доменній моделі. Валідацію
+виконує FluentValidation через `AddEndpointFilter`. Межі для артикула,
+назви й одиниці вимірювання становлять 50, 200 і 20 символів відповідно.
+Кількість задається цілим невід’ємним числом.
+
+### Приклади curl у PowerShell
+
+```powershell
+$apiUrl = 'http://localhost:5080'
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+
+'{"sku":"A-100","name":"Цемент М400","unit":"мішок","quantity":40}' |
+  curl.exe -i "$apiUrl/api/products" -H 'Content-Type: application/json' --data-binary '@-'
+
+'{"sku":"","name":"X","unit":"","quantity":-1}' |
+  curl.exe -i "$apiUrl/api/products" -H 'Content-Type: application/json' --data-binary '@-'
+
+curl.exe -i "$apiUrl/api/products?page=1&pageSize=20&search=A-100"
+curl.exe -i "$apiUrl/api/products/low-stock?threshold=5"
+```
+
+### Результати перевірки
+
+Витяг із виводу `curl` після успішного та відхиленого `POST`.
+
+```http
+HTTP/1.1 201 Created
+Content-Type: application/json; charset=utf-8
+Location: http://localhost:5080/api/products/1bbf22b956754da088d626a44b9d97b5
+
+{"id":"1bbf22b956754da088d626a44b9d97b5","sku":"A-100","name":"Цемент М400","unit":"мішок","quantity":40}
+
+HTTP/1.1 400 Bad Request
+Content-Type: application/problem+json
+
+{"title":"One or more validation errors occurred.","status":400,"errors":{"Sku":["Артикул обов'язковий."],"Unit":["Одиниця виміру обов'язкова."],"Quantity":["Кількість не може бути від'ємною."]}}
+```
+
+Запит за `Location` повернув `200`. Оновлення повернуло `200`, видалення —
+`204`, а наступний `GET` за тим самим ідентифікатором — `404`.
+Рішення зібралося без попереджень і помилок, пройшли всі 26 тестів.
+
+![Scalar із маршрутами CRUD та низьких залишків](reports/lab10/scalar.png)
+
+### DI та обробка помилок
+
+`InMemoryCatalogStore` зареєстровано як Singleton, тому всі HTTP-запити
+працюють із одним каталогом до перезапуску API. Блокування в сховищі захищає
+колекцію за одночасного доступу, а заміна товару перевіряє його наявність
+під тим самим блокуванням. Обробники отримують `IAsyncCatalogStore` через DI
+і передають `CancellationToken` запиту. Scoped-сервіс мав би один екземпляр
+на запит, а Transient створювався б під час кожного отримання з DI.
+
+Помилки полів повертаються як `400 ValidationProblemDetails`.
+Окремий обробник перетворює `DomainException` на `409 Conflict`.
+`AddProblemDetails` і `UseExceptionHandler` формують відповідь для
+неочікуваних серверних помилок і приховують внутрішні деталі.
+У `tests/Api.Tests` інтеграційні тести через `WebApplicationFactory`
+перевіряють CRUD, валідацію, пагінацію, обробку помилок і доступність документації.
+
+Довідка щодо інтеграції [ASP.NET Core OpenAPI](https://learn.microsoft.com/aspnet/core/fundamentals/minimal-apis/openapi?view=aspnetcore-10.0),
+[Scalar](https://scalar.com/docs-for/dotnet) і [FluentValidation](https://docs.fluentvalidation.net/en/latest/async.html).
