@@ -6,23 +6,29 @@ using Api.Contracts;
 using Core;
 using Core.Abstractions;
 using Core.Domain;
-using Core.Storage;
+using Infrastructure.Persistence;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Api.Tests;
 
-public sealed class ProductApiTests
+public sealed class ProductApiTests : IDisposable
 {
     private const string Products = "/api/products";
     private static readonly SaveProductRequest Cement = new("A-100", "Цемент М400", "мішок", 40);
+    private readonly DirectoryInfo _testDirectory = Directory.CreateTempSubdirectory("crossapp-api-");
+
+    private string DatabasePath => Path.Combine(_testDirectory.FullName, "app.db");
 
     [Fact]
     public async Task Product_can_be_created_read_updated_and_deleted()
     {
-        using var factory = new WebApplicationFactory<Program>();
+        using var factory = CreateFactory();
         using var client = factory.CreateClient();
 
         using var post = await client.PostAsJsonAsync(Products, Cement);
@@ -60,9 +66,62 @@ public sealed class ProductApiTests
     }
 
     [Fact]
+    public async Task Products_survive_restart_and_duplicate_skus_return_conflict()
+    {
+        ProductDto saved;
+        using (var factory = CreateFactory())
+        using (var client = factory.CreateClient())
+        using (var post = await client.PostAsJsonAsync(Products, Cement))
+        {
+            Assert.Equal(HttpStatusCode.Created, post.StatusCode);
+            saved = (await post.Content.ReadFromJsonAsync<ProductDto>())!;
+        }
+
+        using var restartedFactory = CreateFactory();
+        using var restarted = restartedFactory.CreateClient();
+        var catalog = await restarted.GetFromJsonAsync<ProductDto[]>(Products);
+        Assert.Equal(saved, Assert.Single(catalog!));
+
+        using var duplicate = await restarted.PostAsJsonAsync(Products, Cement with { Sku = " a-100 " });
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        Assert.Equal("application/problem+json", duplicate.Content.Headers.ContentType?.MediaType);
+
+        using var secondPost = await restarted.PostAsJsonAsync(Products, Cement with { Sku = new string('B', 50) });
+        Assert.Equal(HttpStatusCode.Created, secondPost.StatusCode);
+        using var conflictingPut = await restarted.PutAsJsonAsync(secondPost.Headers.Location, Cement);
+        Assert.Equal(HttpStatusCode.Conflict, conflictingPut.StatusCode);
+        var unchanged = await restarted.GetFromJsonAsync<ProductDto>(secondPost.Headers.Location);
+        Assert.Equal(new string('B', 50), unchanged!.Sku);
+    }
+
+    [Fact]
+    public async Task Deleting_a_product_also_deletes_its_batches()
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        using var post = await client.PostAsJsonAsync(Products, Cement);
+        Assert.Equal(HttpStatusCode.Created, post.StatusCode);
+        var saved = (await post.Content.ReadFromJsonAsync<ProductDto>())!;
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.Batches.Add(new BatchRow { ProductId = saved.Id, Amount = 40, ReceivedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+        }
+
+        using var deletion = await client.DeleteAsync(post.Headers.Location);
+        Assert.Equal(HttpStatusCode.NoContent, deletion.StatusCode);
+
+        await using var verification = factory.Services.CreateAsyncScope();
+        var updatedDb = verification.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.False(await updatedDb.Batches.AnyAsync());
+    }
+
+    [Fact]
     public async Task Invalid_fields_are_reported_as_validation_problems()
     {
-        using var factory = new WebApplicationFactory<Program>();
+        using var factory = CreateFactory();
         using var client = factory.CreateClient();
         using var post = await client.PostAsJsonAsync(Products,
             new SaveProductRequest(" ", new string('x', 201), new string('x', 21), -1));
@@ -85,7 +144,7 @@ public sealed class ProductApiTests
     public async Task Unreadable_request_bodies_return_client_errors(
         string body, string contentType, HttpStatusCode expectedStatus)
     {
-        using var factory = new WebApplicationFactory<Program>();
+        using var factory = CreateFactory();
         using var client = factory.CreateClient();
         using var requestBody = new StringContent(body, Encoding.UTF8, contentType);
         using var post = await client.PostAsync(Products, requestBody);
@@ -97,13 +156,15 @@ public sealed class ProductApiTests
     [Fact]
     public async Task Products_can_be_searched_paged_and_filtered_by_stock()
     {
-        using var factory = FactoryWithStore(new InMemoryCatalogStore(
-        [
-            Product.Create("1", "A-1", "Цемент", "мішок", 1),
-            Product.Create("2", "A-2", "Цегла", "шт", 5),
-            Product.Create("3", "B-3", "Цемент білий", "мішок", 4)
-        ]));
+        using var factory = CreateFactory();
         using var client = factory.CreateClient();
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<ICatalogStore>();
+            store.Add(Product.Create("1", "A-1", "Цемент", "мішок", 1));
+            store.Add(Product.Create("2", "A-2", "Цегла", "шт", 5));
+            store.Add(Product.Create("3", "B-3", "Цемент білий", "мішок", 4));
+        }
 
         var all = await client.GetFromJsonAsync<ProductDto[]>(Products);
         Assert.Equal(3, all!.Length);
@@ -131,7 +192,7 @@ public sealed class ProductApiTests
     {
         const string internalMessage = "Internal exception text at C:/private/catalog.json";
         Exception failure = domain ? new DomainException(internalMessage) : new InvalidOperationException(internalMessage);
-        using var factory = FactoryWithStore(new FailingCatalogStore(failure));
+        using var factory = CreateFactory(store: new FailingCatalogStore(failure));
         using var client = factory.CreateClient();
         using var post = await client.PostAsJsonAsync(Products, Cement);
 
@@ -148,7 +209,7 @@ public sealed class ProductApiTests
     [Fact]
     public async Task Development_exposes_the_openapi_contract_and_scalar()
     {
-        using var factory = new WebApplicationFactory<Program>();
+        using var factory = CreateFactory();
         using var client = factory.CreateClient();
 
         using var document = await client.GetFromJsonAsync<JsonDocument>("/openapi/v1.json");
@@ -173,8 +234,12 @@ public sealed class ProductApiTests
     [Fact]
     public async Task Production_keeps_documentation_endpoints_disabled()
     {
-        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(
-            builder => builder.UseEnvironment("Production"));
+        using var factory = CreateFactory("Production");
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
+        }
+
         using var client = factory.CreateClient();
         using var openApi = await client.GetAsync("/openapi/v1.json");
         using var scalar = await client.GetAsync("/scalar/v1");
@@ -185,12 +250,37 @@ public sealed class ProductApiTests
         Assert.Equal(HttpStatusCode.OK, products.StatusCode);
     }
 
-    private static WebApplicationFactory<Program> FactoryWithStore(IAsyncCatalogStore store) =>
-        new WebApplicationFactory<Program>().WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+    private CatalogApiFactory CreateFactory(string environment = "Development", IAsyncCatalogStore? store = null) =>
+        new(DatabasePath, environment, store);
+
+    public void Dispose()
+    {
+        File.Delete(DatabasePath);
+        File.Delete(DatabasePath + "-shm");
+        File.Delete(DatabasePath + "-wal");
+        _testDirectory.Delete();
+    }
+
+    private sealed class CatalogApiFactory(string databasePath, string environment, IAsyncCatalogStore? store)
+        : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
-            services.RemoveAll<IAsyncCatalogStore>();
-            services.AddSingleton(store);
-        }));
+            builder.UseEnvironment(environment);
+            var sqlite = new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false };
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["ConnectionStrings:AppDb"] = sqlite.ConnectionString }));
+
+            if (store is not null)
+            {
+                builder.ConfigureServices(services =>
+                {
+                    services.RemoveAll<IAsyncCatalogStore>();
+                    services.AddSingleton(store);
+                });
+            }
+        }
+    }
 
     private sealed class FailingCatalogStore(Exception failure) : IAsyncCatalogStore
     {

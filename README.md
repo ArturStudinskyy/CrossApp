@@ -652,3 +652,76 @@ Content-Type: application/problem+json
 
 Довідка щодо інтеграції [ASP.NET Core OpenAPI](https://learn.microsoft.com/aspnet/core/fundamentals/minimal-apis/openapi?view=aspnetcore-10.0),
 [Scalar](https://scalar.com/docs-for/dotnet) і [FluentValidation](https://docs.fluentvalidation.net/en/latest/async.html).
+
+## Лабораторна №11 — EF Core та SQLite
+
+API зберігає товари у `data/app.db`. Проєкт `Infrastructure` містить
+`AppDbContext`, моделі таблиць, міграцію `InitialCreate` та `EfCatalogStore`.
+Контекст і сховище мають життєвий цикл Scoped. Сховище реалізує
+`ICatalogStore` для синхронних клієнтів та `IAsyncCatalogStore` для API.
+Обробники передають токен скасування до методів EF Core. Доменний `Product`
+відновлюється через `Product.Create`. Пакети EF Core підключені в
+`Infrastructure` і в точці входу `Api`.
+
+`Products` має унікальний індекс за `Sku`. Повторний артикул у `POST` або
+`PUT` повертає `409 Conflict`. `Batches.ProductId` посилається на
+`Products.Id` з каскадним видаленням. `Products.Quantity` містить поточний
+залишок, а `Batches` призначена для записів надходжень. Звичайні операції
+створення й оновлення товару записують лише товар.
+
+### Міграції та запуск
+
+Команди з кореня репозиторію після встановлення .NET 10 SDK.
+
+```powershell
+dotnet tool install --global dotnet-ef --version 10.0.12
+dotnet ef database update --project src/Infrastructure --startup-project src/Api
+dotnet ef migrations list --project src/Infrastructure --startup-project src/Api
+dotnet build CrossApp.slnx
+dotnet test CrossApp.slnx
+dotnet run --project src/Api --launch-profile Api
+```
+
+Початкова міграція вже є у `src/Infrastructure/Migrations`. Для майбутньої
+зміни моделі створіть нову міграцію командою
+`dotnet ef migrations add НазваЗміни --project src/Infrastructure --startup-project src/Api`.
+У Development API застосовує міграції під час запуску. У Production
+застосуйте їх командою `database update` перед запуском API.
+
+Ключ `ConnectionStrings:AppDb` задається в `src/Api/appsettings.json`.
+Стандартне значення `Data Source=../../data/app.db` обчислюється від
+`ContentRootPath` проєкту API. Каталог створюється автоматично. За потреби
+перевизначте рядок підключення через `ConnectionStrings__AppDb`, наприклад
+`Data Source=D:/warehouse/app.db` у Windows. Використовуйте той самий
+рядок підключення для міграцій і запуску API.
+
+### Перевірка збереження даних
+
+Запустіть API та надішліть запит з іншого термінала PowerShell.
+
+```powershell
+$apiUrl = 'http://localhost:5080'
+Invoke-WebRequest "$apiUrl/api/products" -Method Post -ContentType 'application/json' `
+  -Body '{"sku":"LAB11-01","name":"Цемент М400","unit":"мішок","quantity":40}'
+```
+
+Перший запит повертає `201 Created`. Зупиніть API через Ctrl+C, запустіть
+його знову й виконайте `Invoke-RestMethod "$apiUrl/api/products"`.
+Список міститиме товар із тим самим ідентифікатором. Повторний `POST`
+з тим самим артикулом повертає `409 Conflict`.
+
+Для огляду структури БД виконайте `sqlite3 data/app.db ".tables"`.
+SQLite покаже `Products`, `Batches` і таблицю історії `__EFMigrationsHistory`.
+
+### Скидання локальної БД
+
+Зупиніть API. Перша команда безповоротно видалить дані з налаштованої БД.
+Друга відтворить порожню схему з міграцій.
+
+```powershell
+dotnet ef database drop --force --project src/Infrastructure --startup-project src/Api
+dotnet ef database update --project src/Infrastructure --startup-project src/Api
+```
+
+Міграції та знімок моделі зберігаються в репозиторії. Файл SQLite і
+супровідні файли `*.db-shm` та `*.db-wal` ігноруються Git.
