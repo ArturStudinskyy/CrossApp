@@ -1,0 +1,84 @@
+@page "/"
+@page "/products"
+@inherits ApiPage
+@inject Web.Services.ProductsApiClient Api
+@inject IJSRuntime JS
+@using Api.Contracts
+
+<PageTitle>Товари · CrossApp</PageTitle>
+<div class="row"><h1>Товари</h1><a class="primary" href="/products/new">+ Додати товар</a></div>
+<form @onsubmit="Search" @onsubmit:preventDefault>
+    <input aria-label="Пошук" placeholder="Артикул або назва" @bind="term" />
+    <select aria-label="Сортування" @bind="sort" @bind:after="Search">
+        <option value="name">За назвою</option>
+        <option value="sku">За артикулом</option>
+        <option value="quantity">Залишок ↑</option>
+        <option value="-quantity">Залишок ↓</option>
+    </select>
+    <button disabled="@Busy">Знайти</button>
+</form>
+@if (Error != null) { <p role="alert">@Error</p> }
+else if (Busy) { <p>Завантаження…</p> }
+else if (data is { Total: 0 }) { <p>@(query == "" ? "На складі ще немає товарів." : "Збігів немає.")</p> }
+else if (data != null)
+{
+    <div class="scroll">
+    <table>
+        <thead><tr><th>Артикул</th><th>Назва</th><th>Залишок</th><th>Дії</th></tr></thead>
+        <tbody>
+        @foreach (var item in data.Items)
+        {
+            <tr @key="item.Id">
+                <td>@item.Sku</td><td>@item.Name</td><td><b>@item.Quantity</b> @item.Unit</td>
+                <td><a href="/products/@item.Id">Редагувати</a>
+                    <button class="danger" @onclick="() => Delete(item)">Видалити</button></td>
+            </tr>
+        }
+        </tbody>
+    </table>
+    </div>
+    <div class="row">Усього товарів — @data.Total
+    @if (data.Total > 10)
+    {
+        <button disabled="@(number == 1)" @onclick="() => Load(number - 1)">Назад</button>
+        <span>Сторінка @number</span>
+        <button disabled="@(number * 10 >= data.Total)" @onclick="() => Load(number + 1)">Далі</button>
+    }
+    </div>
+}
+
+@code {
+    ProductPage? data;
+    string term = "", query = "", sort = "name";
+    int number = 1;
+
+    protected override Task OnInitializedAsync() => Load(1);
+
+    Task Search()
+    {
+        query = term.Trim();
+        return Load(1);
+    }
+
+    Task Load(int pageNumber) => RunAsync(ct => Refresh(pageNumber, ct));
+
+    async Task Refresh(int pageNumber, CancellationToken ct)
+    {
+        var result = await Api.ListAsync(query, sort, pageNumber, ct);
+        ct.ThrowIfCancellationRequested();
+        number = pageNumber;
+        data = result;
+        if (result is { Items.Length: 0 } && number > 1)
+            await Refresh(Math.Max(1, (result.Total + 9) / 10), ct);
+    }
+
+    async Task Delete(ProductDto item)
+    {
+        if (await JS.InvokeAsync<bool>("confirm", $"Видалити товар «{item.Name}»?"))
+            await RunAsync(async ct =>
+            {
+                await Api.DeleteAsync(item.Id, ct);
+                await Refresh(number, ct);
+            });
+    }
+}

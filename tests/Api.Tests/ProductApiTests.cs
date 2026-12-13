@@ -26,6 +26,21 @@ public sealed class ProductApiTests : IDisposable
     private string DatabasePath => Path.Combine(_testDirectory.FullName, "app.db");
 
     [Fact]
+    public async Task Search_sorts_before_paging()
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        await client.PostAsJsonAsync(Products, Cement);
+        await client.PostAsJsonAsync(Products, Cement with { Sku = "A-200", Quantity = 2 });
+        await client.PostAsJsonAsync(Products, Cement with { Sku = "B-300", Quantity = 1 });
+        var page = await client.GetFromJsonAsync<ProductPage>(
+            $"{Products}?search=a-&sort=quantity&pageSize=1");
+        Assert.Equal(2, page!.Total);
+        Assert.Equal("A-200", Assert.Single(page.Items).Sku);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync($"{Products}?sort=bad")).StatusCode);
+    }
+
+    [Fact]
     public async Task Product_can_be_created_read_updated_and_deleted()
     {
         using var factory = CreateFactory();

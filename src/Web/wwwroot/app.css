@@ -1,0 +1,27 @@
+* { box-sizing:border-box }
+body { margin:0; background:#f3f6fa; color:#172e45; font:17px/1.4 "Segoe UI",sans-serif }
+header { background:#15324c; color:white; padding:16px 6% }
+strong { margin-right:12px; color:#7ce5ce }
+main { width:min(92%,1000px); margin:24px auto }
+.row, form { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+.row { justify-content:space-between; margin:18px 0 }
+h1 { margin:12px 0; font-size:32px }
+input,select,button,.primary { font:inherit; color:inherit; background:white; border:1px solid #bacbd8; padding:9px 14px; border-radius:7px }
+input { flex:1; min-width:0 }
+button,a { cursor:pointer; font-weight:600; color:#006b60; text-decoration:none }
+a { color:#006a60 }
+.primary { color:white; background:#006b61; border-color:#006b61 }
+button:hover,a:hover { text-decoration:underline }
+.scroll { overflow:auto; margin-top:22px }
+table,fieldset { width:100%; background:white; border:1px solid #d6e1ec; border-radius:10px; border-spacing:0 }
+th,td { padding:14px; text-align:left; overflow-wrap:anywhere }
+th { background:#e2ebf3 }
+td { border-top:1px solid #dae2ee }
+td:last-child { white-space:nowrap }
+.danger { margin-left:10px; border:none }
+.danger,.validation-message,[role=alert] { color:#ad273c }
+fieldset { max-width:620px; padding:20px; min-width:0 }
+label { display:block; font-weight:600 }
+label input { display:block; width:100%; margin:4px 0 10px; font-weight:400 }
+.invalid { border-color:#ad273c }
+fieldset button { margin-top:10px }

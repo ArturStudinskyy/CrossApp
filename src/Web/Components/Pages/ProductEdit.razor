@@ -1,0 +1,87 @@
+@page "/products/new"
+@page "/products/{Id}"
+@using Api.Contracts
+@using System.ComponentModel.DataAnnotations
+@inherits ApiPage
+@inject Web.Services.ProductsApiClient Api
+@inject NavigationManager Nav
+
+<PageTitle>Картка товару</PageTitle>
+<a href="/products">← Усі товари</a>
+<h1>@(Id == null ? "Новий товар" : "Редагування товару")</h1>
+@if (Error != null) { <p role="alert">@Error</p> }
+@if (context != null)
+{
+    <EditForm EditContext="context" OnSubmit="Save" @key="context">
+        <DataAnnotationsValidator />
+        <fieldset disabled="@Busy">
+            <label>Артикул<InputText @bind-Value="model.Sku" /></label>
+            <ValidationMessage For="() => model.Sku" />
+            <label>Назва<InputText @bind-Value="model.Name" /></label>
+            <ValidationMessage For="() => model.Name" />
+            <label>Одиниця виміру<InputText @bind-Value="model.Unit" /></label>
+            <ValidationMessage For="() => model.Unit" />
+            <label>Кількість<InputNumber @bind-Value="model.Quantity" /></label>
+            <ValidationMessage For="() => model.Quantity" />
+            <button class="primary" type="submit">Зберегти</button>
+        </fieldset>
+    </EditForm>
+}
+else if (Busy) { <p>Завантаження…</p> }
+
+@code {
+    [Parameter] public string? Id { get; set; }
+    ProductModel model = new();
+    EditContext? context;
+    ValidationMessageStore messages = default!;
+
+    protected override Task OnParametersSetAsync() => RunAsync(async ct =>
+    {
+        context = null;
+        var item = Id == null ? null : await Api.FindAsync(Id, ct);
+        ct.ThrowIfCancellationRequested();
+        model = item == null ? new() : new()
+        {
+            Sku = item.Sku, Name = item.Name, Unit = item.Unit, Quantity = item.Quantity
+        };
+        context = new(model);
+        messages = new(context);
+        context.OnFieldChanged += (_, e) => messages.Clear(e.FieldIdentifier);
+    });
+
+    Task Save(EditContext form) => RunAsync(async ct =>
+    {
+        messages.Clear();
+        if (!form.Validate()) return;
+        var problem = await Api.SaveAsync(Id, new(model.Sku, model.Name, model.Unit, model.Quantity), ct);
+        ct.ThrowIfCancellationRequested();
+        if (problem == null)
+        {
+            Nav.NavigateTo("/products");
+            return;
+        }
+        Error = "400 · API відхилив дані. Перевірте поля.";
+        if (problem.Errors == null) return;
+        foreach (var (key, errors) in problem.Errors)
+        {
+            var field = typeof(ProductModel).GetProperties().FirstOrDefault(p =>
+                p.Name.Equals(key, StringComparison.OrdinalIgnoreCase));
+            if (field != null) messages.Add(form.Field(field.Name), errors);
+            else Error += " " + string.Join(" ", errors);
+        }
+        form.NotifyValidationStateChanged();
+    });
+
+    sealed class ProductModel
+    {
+        [Required(ErrorMessage = "Вкажіть артикул.")]
+        public string Sku { get; set; } = "";
+        [Required(ErrorMessage = "Вкажіть назву.")]
+        public string Name { get; set; } = "";
+        [Required(ErrorMessage = "Вкажіть одиницю виміру.")]
+        public string Unit { get; set; } = "";
+        [Required(ErrorMessage = "Вкажіть кількість.")]
+        [Range(0, int.MaxValue, ErrorMessage = "Кількість має бути невід’ємною.")]
+        public int? Quantity { get; set; }
+    }
+}

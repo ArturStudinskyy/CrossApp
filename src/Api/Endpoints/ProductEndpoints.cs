@@ -56,18 +56,27 @@ internal static class ProductEndpoints
     }
 
     private static async Task<Results<Ok<ProductDto[]>, Ok<ProductPage>, ValidationProblem>> ListProducts(
-        int? page, int? pageSize, string? search, IAsyncCatalogStore store, CancellationToken cancellationToken)
+        int? page, int? pageSize, string? search, string? sort, IAsyncCatalogStore store, CancellationToken cancellationToken)
     {
         var errors = new Dictionary<string, string[]>();
         if (page is < 1)
             errors["page"] = ["Номер сторінки має бути не меншим за 1."];
         if (pageSize is < 1 or > 100)
             errors["pageSize"] = ["Розмір сторінки має бути від 1 до 100."];
+        if (sort is not (null or "name" or "sku" or "quantity" or "-quantity"))
+            errors["sort"] = ["Допустимі значення: name, sku, quantity, -quantity."];
         if (errors.Count != 0)
             return TypedResults.ValidationProblem(errors);
 
-        var products = (await store.ListAsync(cancellationToken))
-            .OrderBy(product => product.Id, StringComparer.OrdinalIgnoreCase);
+        var source = await store.ListAsync(cancellationToken);
+        var products = (sort switch
+        {
+            "name" => source.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase),
+            "sku" => source.OrderBy(p => p.Sku, StringComparer.OrdinalIgnoreCase),
+            "quantity" => source.OrderBy(p => p.Quantity),
+            "-quantity" => source.OrderByDescending(p => p.Quantity),
+            _ => source.OrderBy(p => p.Id, StringComparer.OrdinalIgnoreCase)
+        }).ThenBy(p => p.Id, StringComparer.OrdinalIgnoreCase);
 
         if (page is null && pageSize is null && search is null)
             return TypedResults.Ok(products.Select(ToDto).ToArray());

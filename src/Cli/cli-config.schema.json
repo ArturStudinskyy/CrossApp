@@ -1,0 +1,37 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CrossApp CLI configuration",
+  "type": "object",
+  "properties": {
+    "EnvironmentName": {
+      "type": "string"
+    },
+    "Storage": {
+      "type": "object",
+      "properties": {
+        "DataPath": {
+          "type": "string"
+        },
+        "FileName": {
+          "type": "string"
+        }
+      }
+    },
+    "Logging": {
+      "type": "object",
+      "properties": {
+        "MinimumLevel": {
+          "type": "string"
+        }
+      }
+    },
+    "Warehouse": {
+      "type": "object",
+      "properties": {
+        "DefaultUnit": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

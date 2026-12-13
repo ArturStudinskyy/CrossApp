@@ -1,6 +1,6 @@
 # CrossApp — Практикум з крос-платформного програмування
 
-**Поточний етап — лабораторна №10 (основні та всі додаткові завдання).**
+**Поточний етап — лабораторна №12 (основні та всі додаткові завдання).**
 
 **Студент:** Студинський Артур, група ФЕІ-35  
 **Семестровий проєкт:** Наскрізна розробка модульної системи обліку (тижні 1–16).
@@ -510,7 +510,7 @@ Remove-Item Env:CROSSAPP_ENVIRONMENT, Env:CROSSAPP_Storage__DataPath
 $env:CROSSAPP_DATA_PATH = Join-Path $env:TEMP "crossapp-lab09"
 dotnet run --project src/Cli -- import data/sample.json
 dotnet run --project src/Cli -- export
-Get-Content -LiteralPath (Join-Path $env:CROSSAPP_DATA_PATH "items.json")
+Get-Content -LiteralPath (Join-Path $env:CROSSAPP_DATA_PATH "items.json") -Encoding UTF8
 Remove-Item Env:CROSSAPP_DATA_PATH
 ```
 
@@ -725,3 +725,33 @@ dotnet ef database update --project src/Infrastructure --startup-project src/Api
 
 Міграції та знімок моделі зберігаються в репозиторії. Файл SQLite і
 супровідні файли `*.db-shm` та `*.db-wal` ігноруються Git.
+
+## Лабораторна №12 — Blazor-клієнт складу
+
+З кореня рішення запустіть у першому терміналі API (5080), у другому Web (5090).
+
+```powershell
+dotnet run --project src/Api --launch-profile Api
+```
+
+```powershell
+dotnet run --project src/Web --launch-profile http
+```
+
+Відкрийте [товари](http://localhost:5090/products) та [Scalar](http://localhost:5080/scalar).
+У Development API застосовує міграції до SQLite під час запуску.
+Для демонстрації з порожньою базою перед запуском API в першому терміналі виконайте
+`$env:ConnectionStrings__AppDb = "Data Source=$PWD/data/demo-$([guid]::NewGuid()).db"`.
+Для перевірки збереження перезапустіть API в тому самому терміналі без повторного присвоєння.
+
+- У `src/Web/appsettings.json` параметр `Api:BaseUrl` задає адресу API `http://localhost:5080` для AddHttpClient.
+- У `src/Api/appsettings.json` ключ `Cors:WebOrigin` дозволяє джерело `http://localhost:5090`. UseCors викликається до MapProducts.
+- Режим Interactive Server задано для Routes. C# виконується на сервері Web, SignalR передає події й оновлення інтерфейсу. Серверні запити HttpClient не потребують CORS. Для WebAssembly з іншого порту браузер перевіряв би дозвіл CORS. Scalar та API мають спільне джерело.
+- Web посилається лише на Contracts. Спільні DTO зменшують дублювання, але вимагають узгодження версій при зміні контракту.
+- API виконує пошук за назвою чи артикулом і сортування до пагінації. Приклад запиту — `GET /api/products?search=цемент&sort=-quantity&page=1&pageSize=10`. Значення sort — name, sku, quantity, -quantity. Без page, pageSize і search зберігається формат масиву.
+- Після підтвердження DELETE клієнт оновлює список без перезавантаження. При виході зі сторінки CancellationTokenSource скасовує запит.
+- Для перевірки 400 заповніть форму з артикулом довшим за 50 символів. Повторний артикул дає 409, [відсутній товар](http://localhost:5090/products/missing) — 404. Зупиніть API та оновіть список для перевірки мережевої помилки.
+
+![Список товарів після створення](reports/lab12/list.png)
+
+[Серверна помилка валідації](reports/lab12/error.png)
